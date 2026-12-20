@@ -434,6 +434,7 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
             accountEmail: 'psikolog1@titik.id',
             photo: PSI1_IMG_SRC,
             fullName: 'Ahmad Yusuf Wibowo, M. Psi., Psikolog',
+            shortName: 'Yusuf',
             title: 'Psikolog Klinis',
             licenseNumber: 'STR: TQ00001825936432',
             licenseVerified: true,
@@ -451,6 +452,7 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
             accountEmail: 'psikolog2@titik.id',
             photo: PSI2_IMG_SRC,
             fullName: 'Eka Hertisyahrani, M. Psi., Psikolog',
+            shortName: 'Tisya',
             title: 'Psikolog Klinis',
             licenseNumber: 'STR: MO00001837260778',
             licenseVerified: true,
@@ -2414,7 +2416,7 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
 
               <a href="${buildWhatsAppUrl('Konsultasi Psikologi', p.fullName)}" target="_blank" rel="noopener noreferrer" class="w-full bg-sage-600 hover:bg-sage-700 text-warm-white text-xs font-semibold py-3 rounded-xl transition flex items-center justify-center gap-2">
                 <i data-lucide="calendar-check" class="w-4 h-4"></i>
-                <span>Jadwalkan dengan Psikolog Ini</span>
+                <span>${p.shortName ? 'Jadwalkan dengan Psikolog ' + escapeHtml(p.shortName) : (p.id === 'psi-1' ? 'Jadwalkan dengan Psikolog Yusuf' : p.id === 'psi-2' ? 'Jadwalkan dengan Psikolog Tisya' : 'Jadwalkan dengan Psikolog Ini')}</span>
               </a>
             </div>
           `).join('')}

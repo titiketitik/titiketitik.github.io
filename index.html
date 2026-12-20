@@ -14,6 +14,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -228,8 +229,19 @@
       address: 'Komp. Perum Dosen Untad Blok B11/23',
       hours: '14.00 - 17.00 WITA / Janji Temu',
       googleSitesUrl: 'https://sites.google.com/view/portal-internal-titik',
+      supabaseUrl: 'https://vianlotaifhtejpmluua.supabase.co',
+      supabaseAnonKey: 'sb_publishable_lkyzAYg1cQaPhz_biC2MkQ_m08fvD9Z',
       fasePublik: true
     };
+
+    let sb = null;
+    try {
+      if (window.supabase && CONFIG_TITIK.supabaseUrl && CONFIG_TITIK.supabaseAnonKey) {
+        sb = window.supabase.createClient(CONFIG_TITIK.supabaseUrl, CONFIG_TITIK.supabaseAnonKey);
+      }
+    } catch (e) {
+      sb = null;
+    }
 
     const STORAGE_KEY = 'titik_platform_state_v2';
 
@@ -809,6 +821,95 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
       });
       if (state.auditLogs.length > 100) state.auditLogs.pop();
       saveState();
+      if (sb && ui.currentUser && ui.currentUser.authUid) {
+        sb.from('audit_logs').insert({
+          actor_id: ui.currentUser.authUid,
+          actor_name: actor,
+          actor_role: role,
+          action,
+          detail
+        }).then(() => {}).catch(() => {});
+      }
+    }
+
+    let epmrSaveTimer = null;
+
+    async function syncCloudData() {
+      if (!sb || !ui.currentUser) return;
+      try {
+        const [clRes, shRes, epRes, seRes, auRes] = await Promise.all([
+          sb.from('clients').select('*').order('created_at', { ascending: false }),
+          sb.from('client_shared_access').select('*'),
+          sb.from('empr_records').select('*'),
+          sb.from('empr_sessions').select('*').order('session_no', { ascending: true }),
+          sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50)
+        ]);
+
+        if (!clRes.error && Array.isArray(clRes.data)) {
+          const sharedRows = (!shRes.error && Array.isArray(shRes.data)) ? shRes.data : [];
+          const emprRows = (!epRes.error && Array.isArray(epRes.data)) ? epRes.data : [];
+          const sessRows = (!seRes.error && Array.isArray(seRes.data)) ? seRes.data : [];
+
+          state.clients = clRes.data.map((c) => {
+            const ep = emprRows.find((r) => r.client_id === c.id) || {};
+            const mySess = sessRows.filter((x) => x.client_id === c.id).map((x) => ({
+              dbId: x.id,
+              sessionNo: x.session_no,
+              date: x.session_date,
+              psychologistId: x.psychologist_code,
+              note: x.note,
+              createdAt: (x.created_at || '').slice(0, 16).replace('T', ' '),
+              updatedAt: (x.updated_at || '').slice(0, 16).replace('T', ' '),
+              finalized: Boolean(x.finalized),
+              addendums: Array.isArray(x.addendums) ? x.addendums : []
+            }));
+            const myShared = sharedRows.filter((s) => s.client_id === c.id).map((s) => ({
+              psychologistId: s.psychologist_code,
+              reason: s.reason,
+              grantedAt: (s.created_at || '').slice(0, 10)
+            }));
+            return {
+              id: c.id,
+              fullName: c.full_name,
+              phone: c.phone || '-',
+              email: c.email || '',
+              assignedPsychologistId: c.assigned_psi_code,
+              sharedAccess: myShared,
+              status: c.status || 'Aktif',
+              nextSchedule: c.next_schedule || '-',
+              visitsCount: mySess.length,
+              empr: {
+                identitas: ep.identitas || c.full_name || '',
+                keluhanUtama: ep.keluhan_utama || '',
+                riwayatPermasalahan: ep.riwayat_permasalahan || '',
+                riwayatPsikologis: ep.riwayat_psikologis || '',
+                hasilObservasi: ep.hasil_observasi || '',
+                hasilPemeriksaan: ep.hasil_pemeriksaan || '',
+                hasilAsesmen: ep.hasil_asesmen || '',
+                formulasiKlinis: ep.formulasi_klinis || '',
+                intervensi: ep.intervensi || '',
+                catatanPerkembangan: ep.catatan_perkembangan || '',
+                rencanaTindakLanjut: ep.rencana_tindak_lanjut || ''
+              },
+              sessions: mySess
+            };
+          });
+        }
+
+        if (!auRes.error && Array.isArray(auRes.data)) {
+          state.auditLogs = auRes.data.map((l) => ({
+            id: l.id,
+            timestamp: (l.created_at || '').slice(0, 19).replace('T', ' '),
+            actor: l.actor_name,
+            role: l.actor_role,
+            action: l.action,
+            detail: l.detail
+          }));
+        }
+        renderPortal();
+      } catch (err) {
+        showToast('Gagal menyinkronkan data dari Supabase. Periksa koneksi internet.', 'warning');
+      }
     }
 
     /* =========================================================================
@@ -2764,77 +2865,83 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
             <button type="button" id="btn-portal-back-public" class="text-xs text-warm-muted hover:text-sage-700">← Website Publik</button>
           </div>
 
-          <div class="bg-sage-50 border border-sage-200 rounded-2xl p-4 text-xs text-sage-900 leading-relaxed">
-            <strong>Sistem Autentikasi RBAC Terpisah:</strong> Super Admin, Psikolog 1, dan Psikolog 2 masing-masing menggunakan akun pribadi (tidak ada akun bersama). Akses rekam medis menerapkan pemisahan data antarpsikolog &amp; prinsip <em>least privilege</em>.
+          <div class="bg-sage-50 border border-sage-200 rounded-2xl p-4 text-xs text-sage-900 leading-relaxed flex items-start gap-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-sage-600 mt-1 shrink-0"></span>
+            <div>
+              <strong>Terhubung ke Supabase Cloud (RBAC &amp; RLS Aktif):</strong> Masuk menggunakan email dan kata sandi akun resmi Super Admin, Psikolog 1, atau Psikolog 2 yang terdaftar di Supabase Authentication.
+            </div>
           </div>
 
           <form id="form-portal-login" class="space-y-4">
             <div>
               <label class="block text-xs font-medium text-warm-ink mb-1">Email Akun Internal</label>
-              <input type="email" id="login-email" required placeholder="admin@titik.id" class="w-full px-3.5 py-2.5 rounded-xl border border-warm-sand text-sm">
+              <input type="email" id="login-email" required placeholder="Masukkan email terdaftar di Supabase" class="w-full px-3.5 py-2.5 rounded-xl border border-warm-sand text-sm focus:outline-none focus:border-sage-500">
             </div>
             <div>
               <label class="block text-xs font-medium text-warm-ink mb-1">Kata Sandi</label>
-              <input type="password" id="login-password" required value="titik-aman-2026" class="w-full px-3.5 py-2.5 rounded-xl border border-warm-sand text-sm">
+              <input type="password" id="login-password" required placeholder="Masukkan kata sandi akun" class="w-full px-3.5 py-2.5 rounded-xl border border-warm-sand text-sm focus:outline-none focus:border-sage-500">
             </div>
-            <button type="submit" class="w-full bg-sage-600 hover:bg-sage-700 text-warm-white text-sm font-semibold py-3 rounded-xl transition">Masuk ke Dashboard</button>
+            <button type="submit" id="btn-login-submit" class="w-full bg-sage-600 hover:bg-sage-700 text-warm-white text-sm font-semibold py-3 rounded-xl transition">Masuk ke Dashboard</button>
           </form>
-
-          <div class="pt-4 border-t border-warm-sand space-y-2">
-            <p class="text-[11px] font-semibold uppercase tracking-wider text-warm-brown">Akses Cepat Uji Peran (3 Akun Terpisah)</p>
-            <div class="grid gap-2">
-              <button type="button" data-quick-login="super_admin" class="w-full text-left px-3.5 py-2.5 rounded-xl bg-warm-cream hover:bg-warm-sand text-xs flex items-center justify-between transition">
-                <span><strong>Super Admin</strong> · admin@titik.id</span>
-                <span class="text-[10px] bg-warm-white px-2 py-0.5 rounded-full text-warm-muted">Konten &amp; Sistem</span>
-              </button>
-              <button type="button" data-quick-login="psi-1" class="w-full text-left px-3.5 py-2.5 rounded-xl bg-sage-50 hover:bg-sage-100 text-xs flex items-center justify-between transition">
-                <span><strong>Ahmad Yusuf Wibowo</strong> · psikolog1@titik.id</span>
-                <span class="text-[10px] bg-warm-white px-2 py-0.5 rounded-full text-sage-800">EPMR Klien Psi 1</span>
-              </button>
-              <button type="button" data-quick-login="psi-2" class="w-full text-left px-3.5 py-2.5 rounded-xl bg-sage-50 hover:bg-sage-100 text-xs flex items-center justify-between transition">
-                <span><strong>Eka Hertisyahrani</strong> · psikolog2@titik.id</span>
-                <span class="text-[10px] bg-warm-white px-2 py-0.5 rounded-full text-sage-800">EPMR Klien Psi 2</span>
-              </button>
-            </div>
-          </div>
         </div>
       </div>`;
     }
 
-    function loginAs(accountKey) {
-      if (accountKey === 'super_admin' || accountKey === 'admin@titik.id') {
-        ui.currentUser = { id: 'usr-admin', name: 'Super Admin', email: 'admin@titik.id', role: 'super_admin' };
-      } else {
-        const psi = state.psychologists.find((p) => p.id === accountKey || p.accountEmail === accountKey);
-        if (!psi) {
-          showToast('Akun internal tidak ditemukan.', 'error');
+    async function loadSupabaseProfile(authUser) {
+      if (!sb || !authUser) return null;
+      const { data, error } = await sb.from('profiles').select('*').eq('id', authUser.id).single();
+      if (error || !data) return null;
+      return {
+        id: 'usr-' + (data.psychologist_code || 'admin'),
+        authUid: authUser.id,
+        name: data.full_name,
+        email: data.email,
+        role: data.role,
+        psychologistId: data.psychologist_code || null
+      };
+    }
+
+    async function handleSupabaseLogin(email, password) {
+      if (!sb) {
+        showToast('Koneksi Supabase tidak tersedia di browser ini.', 'error');
+        return;
+      }
+      const btn = document.getElementById('btn-login-submit');
+      if (btn) { btn.disabled = true; btn.textContent = 'Memverifikasi akun...'; }
+      try {
+        const { data, error } = await sb.auth.signInWithPassword({ email, password });
+        if (error || !data?.user) {
+          showToast('Email atau kata sandi salah. Periksa kembali akun Supabase Anda.', 'error');
           return;
         }
-        ui.currentUser = {
-          id: 'usr-' + psi.id,
-          name: psi.id === 'psi-1' ? 'Psikolog 1' : psi.id === 'psi-2' ? 'Psikolog 2' : psi.fullName,
-          email: psi.accountEmail,
-          role: 'psychologist',
-          psychologistId: psi.id
-        };
+        const profile = await loadSupabaseProfile(data.user);
+        if (!profile) {
+          await sb.auth.signOut();
+          showToast('Akun belum terdaftar di tabel profiles. Hubungi Super Admin.', 'error');
+          return;
+        }
+        ui.currentUser = profile;
+        ui.portalTab = 'overview';
+        ui.selectedClientId = null;
+        savePortalSession();
+        addAuditLog(profile.name, profile.role, 'LOGIN', `Login terautentikasi Supabase (${profile.email}).`);
+        showToast(`Selamat datang, ${profile.name}.`);
+        renderPortal();
+        await syncCloudData();
+      } catch (err) {
+        showToast('Gagal menghubungi server Supabase. Periksa koneksi internet.', 'error');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Masuk ke Dashboard'; }
       }
-      ui.portalTab = 'overview';
-      ui.selectedClientId = null;
-      addAuditLog(ui.currentUser.name, ui.currentUser.role, 'LOGIN', `Login berhasil melalui portal internal (${ui.currentUser.email}).`);
-      savePortalSession();
-      showToast(`Selamat datang, ${ui.currentUser.name}.`);
-      renderPortal();
     }
 
     function bindPortalLoginEvents() {
       document.getElementById('btn-portal-back-public')?.addEventListener('click', () => setPublicPage('beranda'));
       document.getElementById('form-portal-login')?.addEventListener('submit', (e) => {
         e.preventDefault();
-        const email = (document.getElementById('login-email')?.value || '').trim().toLowerCase();
-        loginAs(email);
-      });
-      document.querySelectorAll('[data-quick-login]').forEach((btn) => {
-        btn.addEventListener('click', () => loginAs(btn.dataset.quickLogin));
+        const email = (document.getElementById('login-email')?.value || '').trim();
+        const password = document.getElementById('login-password')?.value || '';
+        handleSupabaseLogin(email, password);
       });
     }
 
@@ -2882,9 +2989,12 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
             <button type="button" id="btn-portal-to-public" class="text-[11px] bg-sage-800 hover:bg-sage-700 px-2.5 py-1 rounded-lg text-sage-100">Publik</button>
           </div>
 
-          <div class="p-4 border-b border-sage-800 text-xs">
+          <div class="p-4 border-b border-sage-800 text-xs space-y-1">
             <p class="font-semibold text-warm-white">${escapeHtml(ui.currentUser.name)}</p>
             <p class="text-[11px] text-sage-300">${escapeHtml(ui.currentUser.email)}</p>
+            <span class="inline-flex items-center gap-1.5 text-[10px] text-emerald-300 pt-1">
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Terhubung ke Supabase Cloud
+            </span>
           </div>
 
           <nav class="p-3 space-y-1 flex-1 overflow-y-auto">
@@ -3085,19 +3195,15 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
               </div>
 
               ${!canReadClinical ? `
-                <!-- Least Privilege Guard for Super Admin -->
+                <!-- True Server-Side RLS Least Privilege Guard for Super Admin -->
                 <div class="bg-amber-50 border border-amber-200 rounded-2xl p-6 space-y-3">
                   <div class="flex items-center gap-2 text-amber-900">
-                    <i data-lucide="shield-lock" class="w-5 h-5"></i>
-                    <h3 class="font-semibold text-sm">Pembatasan Akses Klinis (Prinsip Least Privilege)</h3>
+                    <i data-lucide="shield-check" class="w-5 h-5"></i>
+                    <h3 class="font-semibold text-sm">Catatan Klinis Terkunci oleh Row Level Security (Supabase RLS)</h3>
                   </div>
                   <p class="text-xs text-amber-900 leading-relaxed">
-                    Sesuai kebijakan keamanan dan etika profesi (Bagian IV.21 &amp; IV.26), <strong>Super Admin tidak otomatis memiliki hak membaca catatan klinis EPMR</strong>. Untuk kebutuhan audit darurat atau otorisasi khusus, masukkan alasan resmi (akan tercatat permanen di Audit Log).
+                    Sesuai prinsip <em>least privilege</em> dan perlindungan data kesehatan mental, server database Supabase secara aktif membatasi isi catatan klinis (EPMR) hanya untuk <strong>psikolog penanggung jawab</strong> atau <strong>psikolog yang diberi akses berbagi</strong>. Super Admin tetap dapat mengelola data administratif klien dan jadwal di atas.
                   </p>
-                  <div class="flex flex-wrap gap-2 pt-1">
-                    <input type="text" id="input-break-glass-reason" placeholder="Alasan otorisasi khusus (mis. Audit kepatuhan dengan surat tugas)" class="flex-1 min-w-[220px] px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs">
-                    <button type="button" id="btn-request-break-glass" class="bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold px-4 py-2 rounded-xl">Buka Akses Otorisasi Khusus</button>
-                  </div>
                 </div>
               ` : `
                 <!-- 11-Section EPMR Form with Autosave -->
@@ -3432,8 +3538,9 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
     /* ---------------- PORTAL EVENT BINDINGS ---------------- */
     function bindPortalDashboardEvents() {
       document.getElementById('btn-portal-to-public')?.addEventListener('click', () => setPublicPage('beranda'));
-      document.getElementById('btn-portal-logout')?.addEventListener('click', () => {
+      document.getElementById('btn-portal-logout')?.addEventListener('click', async () => {
         addAuditLog(ui.currentUser.name, ui.currentUser.role, 'LOGOUT', `Logout dari portal internal (${ui.currentUser.email}).`);
+        if (sb) { try { await sb.auth.signOut(); } catch (e) {} }
         ui.currentUser = null;
         ui.superAdminBreakGlass = {};
         savePortalSession();
@@ -3460,17 +3567,7 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
         });
       });
 
-      document.getElementById('btn-request-break-glass')?.addEventListener('click', () => {
-        const reason = (document.getElementById('input-break-glass-reason')?.value || '').trim();
-        if (!reason) {
-          showToast('Alasan otorisasi khusus wajib diisi untuk audit.', 'warning');
-          return;
-        }
-        ui.superAdminBreakGlass[ui.selectedClientId] = reason;
-        addAuditLog(ui.currentUser.name, ui.currentUser.role, 'EMPR_BREAK_GLASS', `Akses otorisasi khusus EPMR klien ${ui.selectedClientId}. Alasan: ${reason}`);
-        showToast('Akses otorisasi khusus dicatat dalam Audit Log.');
-        renderPortal();
-      });
+
 
       document.querySelectorAll('.epmr-field').forEach((ta) => {
         ta.addEventListener('input', () => {
@@ -3479,7 +3576,31 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
           client.empr[ta.name] = ta.value;
           saveState();
           const badge = document.getElementById('epmr-autosave-badge');
-          if (badge) badge.textContent = 'Tersimpan otomatis (' + new Date().toLocaleTimeString('id-ID') + ')';
+          if (badge) badge.textContent = 'Menyimpan ke Cloud...';
+          clearTimeout(epmrSaveTimer);
+          epmrSaveTimer = setTimeout(async () => {
+            if (sb && ui.currentUser?.authUid) {
+              const { error } = await sb.from('empr_records').upsert({
+                client_id: client.id,
+                identitas: client.empr.identitas || '',
+                keluhan_utama: client.empr.keluhanUtama || '',
+                riwayat_permasalahan: client.empr.riwayatPermasalahan || '',
+                riwayat_psikologis: client.empr.riwayatPsikologis || '',
+                hasil_observasi: client.empr.hasilObservasi || '',
+                hasil_pemeriksaan: client.empr.hasilPemeriksaan || '',
+                hasil_asesmen: client.empr.hasilAsesmen || '',
+                formulasi_klinis: client.empr.formulasiKlinis || '',
+                intervensi: client.empr.intervensi || '',
+                catatan_perkembangan: client.empr.catatanPerkembangan || '',
+                rencana_tindak_lanjut: client.empr.rencanaTindakLanjut || '',
+                updated_at: new Date().toISOString(),
+                updated_by: ui.currentUser.authUid
+              });
+              if (badge) badge.textContent = error ? 'Gagal simpan Cloud' : 'Tersimpan di Supabase (' + new Date().toLocaleTimeString('id-ID') + ')';
+            } else if (badge) {
+              badge.textContent = 'Tersimpan otomatis (' + new Date().toLocaleTimeString('id-ID') + ')';
+            }
+          }, 700);
         });
       });
 
@@ -3500,37 +3621,45 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
             <button type="submit" class="bg-sage-600 text-warm-white text-xs font-semibold px-5 py-2.5 rounded-xl">Simpan Catatan Sesi</button>
           </form>
         `);
-        document.getElementById('form-new-session')?.addEventListener('submit', (e) => {
+        document.getElementById('form-new-session')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
-          const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
-          client.sessions.push({
-            sessionNo: client.sessions.length + 1,
-            date: String(fd.get('date')),
-            psychologistId: ui.currentUser.psychologistId || client.assignedPsychologistId,
-            note: String(fd.get('note')),
-            createdAt: now,
-            updatedAt: now,
-            finalized: false,
-            addendums: []
-          });
-          client.visitsCount = client.sessions.length;
-          addAuditLog(ui.currentUser.name, ui.currentUser.role, 'EMPR_SESSION_ADD', `Menambahkan sesi #${client.sessions.length} untuk klien ${client.id}.`);
+          const sessionNo = client.sessions.length + 1;
+          const psiCode = ui.currentUser.psychologistId || client.assignedPsychologistId;
+          const dateVal = String(fd.get('date'));
+          const noteVal = String(fd.get('note'));
+          if (sb && ui.currentUser?.authUid) {
+            const { error } = await sb.from('empr_sessions').insert({
+              client_id: client.id,
+              session_no: sessionNo,
+              session_date: dateVal,
+              psychologist_code: psiCode,
+              note: noteVal,
+              finalized: false,
+              addendums: []
+            });
+            if (error) { showToast('Gagal menyimpan sesi ke Supabase: ' + error.message, 'error'); return; }
+          }
+          addAuditLog(ui.currentUser.name, ui.currentUser.role, 'EMPR_SESSION_ADD', `Menambahkan sesi #${sessionNo} untuk klien ${client.id}.`);
           closeModal();
-          showToast('Catatan sesi berhasil disimpan.');
-          renderPortal();
+          showToast('Catatan sesi tersimpan di Supabase.');
+          await syncCloudData();
         });
       });
 
       document.querySelectorAll('[data-finalize-session]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           const client = state.clients.find((c) => c.id === ui.selectedClientId);
           const ses = client?.sessions[Number(btn.dataset.finalizeSession)];
           if (!ses) return;
+          if (sb && ses.dbId) {
+            const { error } = await sb.from('empr_sessions').update({ finalized: true, updated_at: new Date().toISOString() }).eq('id', ses.dbId);
+            if (error) { showToast('Gagal finalisasi sesi: ' + error.message, 'error'); return; }
+          }
           ses.finalized = true;
           addAuditLog(ui.currentUser.name, ui.currentUser.role, 'EMPR_SESSION_FINALIZE', `Memfinalisasi sesi #${ses.sessionNo} klien ${client.id} (tidak dapat dihapus).`);
           showToast('Catatan sesi difinalisasi dan dikunci.');
-          renderPortal();
+          await syncCloudData();
         });
       });
 
@@ -3548,19 +3677,23 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
               <button type="submit" class="bg-warm-brown text-white text-xs font-semibold px-5 py-2.5 rounded-xl">Simpan Koreksi</button>
             </form>
           `);
-          document.getElementById('form-addendum')?.addEventListener('submit', (e) => {
+          document.getElementById('form-addendum')?.addEventListener('submit', async (e) => {
             e.preventDefault();
             const fd = new FormData(e.target);
-            ses.addendums = ses.addendums || [];
-            ses.addendums.push({
+            const nextAddendums = [...(ses.addendums || []), {
               timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
               actor: ui.currentUser.name,
               note: String(fd.get('note'))
-            });
+            }];
+            if (sb && ses.dbId) {
+              const { error } = await sb.from('empr_sessions').update({ addendums: nextAddendums, updated_at: new Date().toISOString() }).eq('id', ses.dbId);
+              if (error) { showToast('Gagal menyimpan koreksi: ' + error.message, 'error'); return; }
+            }
+            ses.addendums = nextAddendums;
             addAuditLog(ui.currentUser.name, ui.currentUser.role, 'EMPR_ADDENDUM', `Menambahkan koreksi berjejak pada sesi #${ses.sessionNo} klien ${client.id}.`);
             closeModal();
-            showToast('Koreksi berjejak tersimpan.');
-            renderPortal();
+            showToast('Koreksi berjejak tersimpan di Supabase.');
+            await syncCloudData();
           });
         });
       });
@@ -3585,19 +3718,24 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
             <button type="submit" class="bg-sage-600 text-white text-xs font-semibold px-5 py-2.5 rounded-xl">Berikan Akses</button>
           </form>
         `);
-        document.getElementById('form-share-access')?.addEventListener('submit', (e) => {
+        document.getElementById('form-share-access')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
           const pid = String(fd.get('psiId'));
           const reason = String(fd.get('reason'));
-          client.sharedAccess = client.sharedAccess || [];
-          if (!client.sharedAccess.some((s) => s.psychologistId === pid)) {
-            client.sharedAccess.push({ psychologistId: pid, reason, grantedAt: new Date().toISOString().slice(0, 10) });
+          if (sb && ui.currentUser?.authUid) {
+            const { error } = await sb.from('client_shared_access').upsert({
+              client_id: client.id,
+              psychologist_code: pid,
+              reason,
+              granted_by: ui.currentUser.authUid
+            }, { onConflict: 'client_id,psychologist_code' });
+            if (error) { showToast('Gagal berbagi akses: ' + error.message, 'error'); return; }
           }
           addAuditLog(ui.currentUser.name, ui.currentUser.role, 'EMPR_SHARE_ACCESS', `Berbagi akses klien ${client.id} ke ${pid}. Alasan: ${reason}`);
           closeModal();
-          showToast('Akses penanganan bersama diberikan & dicatat di Audit Log.');
-          renderPortal();
+          showToast('Akses penanganan bersama tersimpan & dicatat di Audit Log.');
+          await syncCloudData();
         });
       });
 
@@ -3620,28 +3758,33 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
             <button type="submit" class="bg-sage-600 text-white text-xs font-semibold px-5 py-2.5 rounded-xl">Simpan Klien</button>
           </form>
         `);
-        document.getElementById('form-new-client')?.addEventListener('submit', (e) => {
+        document.getElementById('form-new-client')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
-          const id = 'CLN-2026-' + String(state.clients.length + 1).padStart(3, '0');
-          state.clients.unshift({
-            id,
-            fullName: String(fd.get('fullName')),
-            phone: String(fd.get('phone')),
-            email: '',
-            assignedPsychologistId: String(fd.get('psiId')),
-            sharedAccess: [],
-            status: 'Aktif',
-            nextSchedule: String(fd.get('schedule') || '-'),
-            visitsCount: 0,
-            empr: { identitas: String(fd.get('fullName')), keluhanUtama: '', riwayatPermasalahan: '', riwayatPsikologis: '', hasilObservasi: '', hasilPemeriksaan: '', hasilAsesmen: '', formulasiKlinis: '', intervensi: '', catatanPerkembangan: '', rencanaTindakLanjut: '' },
-            sessions: []
-          });
-          addAuditLog(ui.currentUser.name, ui.currentUser.role, 'CLIENT_CREATE', `Menambahkan klien baru ${id}.`);
+          const id = 'CLN-' + new Date().getFullYear() + '-' + String(Math.floor(100 + Math.random() * 900));
+          const fullName = String(fd.get('fullName'));
+          const phone = String(fd.get('phone'));
+          const assignedPsi = String(fd.get('psiId'));
+          const schedule = String(fd.get('schedule') || '-');
+          if (sb && ui.currentUser?.authUid) {
+            const { error } = await sb.from('clients').insert({
+              id,
+              full_name: fullName,
+              phone,
+              assigned_psi_code: assignedPsi,
+              status: 'Aktif',
+              next_schedule: schedule
+            });
+            if (error) { showToast('Gagal mendaftarkan klien ke Supabase: ' + error.message, 'error'); return; }
+            if (ui.currentUser.role === 'psychologist') {
+              await sb.from('empr_records').insert({ client_id: id, identitas: fullName, updated_by: ui.currentUser.authUid });
+            }
+          }
+          addAuditLog(ui.currentUser.name, ui.currentUser.role, 'CLIENT_CREATE', `Menambahkan klien baru ${id} (PJ: ${assignedPsi}).`);
           ui.selectedClientId = id;
           closeModal();
-          showToast('Klien baru berhasil didaftarkan.');
-          renderPortal();
+          showToast('Klien baru tersimpan di Supabase.');
+          await syncCloudData();
         });
       });
 
@@ -3888,10 +4031,25 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
         try { raw = (sessionStorage.getItem(ROUTE_STORAGE_KEY) || '').trim().toLowerCase(); } catch (e) {}
       }
       if (raw === 'portal' || raw.startsWith('portal/')) {
-        restorePortalSession();
         const subTab = raw.split('/')[1];
-        if (subTab && ui.currentUser) ui.portalTab = subTab;
         openPortalShell(false);
+        if (sb) {
+          sb.auth.getSession().then(async ({ data }) => {
+            if (data?.session?.user) {
+              const profile = await loadSupabaseProfile(data.session.user);
+              if (profile) {
+                ui.currentUser = profile;
+                if (subTab) ui.portalTab = subTab;
+                savePortalSession();
+                renderPortal();
+                await syncCloudData();
+                return;
+              }
+            }
+            ui.currentUser = null;
+            renderPortal();
+          }).catch(() => {});
+        }
         return;
       }
       if (raw.startsWith('artikel-')) {

@@ -238,7 +238,9 @@
       whatsappDisplay: '+62 851-6176-1797',
       email: 'sapatitiktitik@gmail.com',
       instagram: '@titiketitik',
+      instagramUrl: 'https://www.instagram.com/titiketitik/',
       address: 'Komp. Perum Dosen Untad Blok B11/23',
+      mapsUrl: 'https://maps.app.goo.gl/gpyodzD9biUNzGCJ9',
       hours: '14.00 - 17.00 WITA / Janji Temu',
       googleSitesUrl: 'https://sites.google.com/view/portal-internal-titik',
       supabaseUrl: 'https://vianlotaifhtejpmluua.supabase.co',
@@ -295,7 +297,9 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
           whatsappNumber: CONFIG_TITIK.whatsappNumber,
           whatsappDisplay: CONFIG_TITIK.whatsappDisplay,
           email: CONFIG_TITIK.email,
+          instagramUrl: CONFIG_TITIK.instagramUrl,
           address: CONFIG_TITIK.address,
+          mapsUrl: CONFIG_TITIK.mapsUrl,
           hours: CONFIG_TITIK.hours,
           googleSitesUrl: CONFIG_TITIK.googleSitesUrl,
           retentionPolicyDays: 1825
@@ -2479,17 +2483,24 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
               Punya pertanyaan mengenai prosedur layanan, jadwal psikolog, atau skrining kesehatan mental? Hubungi admin TITIK. melalui kanal resmi berikut.
             </p>
             <div class="space-y-3 text-sm pt-2">
-              <div class="flex items-start gap-3 p-4 rounded-2xl bg-warm-cream/60 border border-warm-sand">
+              <a href="${escapeHtml(state.settings.mapsUrl || CONFIG_TITIK.mapsUrl)}" target="_blank" rel="noopener noreferrer" class="flex items-start gap-3 p-4 rounded-2xl bg-warm-cream/60 hover:bg-warm-cream border border-warm-sand transition">
                 <i data-lucide="map-pin" class="w-4 h-4 text-sage-700 mt-1 shrink-0"></i>
-                <div><strong class="block text-xs text-warm-ink">Alamat</strong><span class="text-xs text-warm-muted">${escapeHtml(state.settings.address)}</span></div>
-              </div>
-              <div class="flex items-start gap-3 p-4 rounded-2xl bg-warm-cream/60 border border-warm-sand">
+                <div><strong class="block text-xs text-warm-ink">Alamat (Buka di Google Maps)</strong><span class="text-xs text-sage-800 underline decoration-sage-300 underline-offset-2">${escapeHtml(state.settings.address)}</span></div>
+              </a>
+              <a href="${buildWhatsAppUrl('Konsultasi Psikologi')}" target="_blank" rel="noopener noreferrer" class="flex items-start gap-3 p-4 rounded-2xl bg-warm-cream/60 hover:bg-warm-cream border border-warm-sand transition">
                 <i data-lucide="message-circle" class="w-4 h-4 text-sage-700 mt-1 shrink-0"></i>
-                <div><strong class="block text-xs text-warm-ink">WhatsApp Business</strong><span class="text-xs text-warm-muted">${escapeHtml(state.settings.whatsappDisplay)}</span></div>
-              </div>
+                <div><strong class="block text-xs text-warm-ink">WhatsApp Business</strong><span class="text-xs text-sage-800 underline decoration-sage-300 underline-offset-2">${escapeHtml(state.settings.whatsappDisplay)}</span></div>
+              </a>
               <div class="flex items-start gap-3 p-4 rounded-2xl bg-warm-cream/60 border border-warm-sand">
                 <i data-lucide="mail" class="w-4 h-4 text-sage-700 mt-1 shrink-0"></i>
-                <div><strong class="block text-xs text-warm-ink">Email &amp; Instagram</strong><span class="text-xs text-warm-muted">${escapeHtml(state.settings.email)} · ${escapeHtml(state.settings.instagram)}</span></div>
+                <div class="space-y-1">
+                  <strong class="block text-xs text-warm-ink">Email &amp; Instagram</strong>
+                  <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <a href="mailto:${escapeHtml(state.settings.email)}" class="text-sage-800 hover:text-sage-900 underline decoration-sage-300 underline-offset-2">${escapeHtml(state.settings.email)}</a>
+                    <span class="text-warm-muted">·</span>
+                    <a href="${escapeHtml(state.settings.instagramUrl || CONFIG_TITIK.instagramUrl)}" target="_blank" rel="noopener noreferrer" class="text-sage-800 hover:text-sage-900 underline decoration-sage-300 underline-offset-2">${escapeHtml(state.settings.instagram)}</a>
+                  </div>
+                </div>
               </div>
               <div class="flex items-start gap-3 p-4 rounded-2xl bg-warm-cream/60 border border-warm-sand">
                 <i data-lucide="clock" class="w-4 h-4 text-sage-700 mt-1 shrink-0"></i>
@@ -2553,14 +2564,31 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
             <p class="text-xs text-sage-200 leading-relaxed max-w-md">
               Platform layanan psikologi dan kesehatan mental yang menghadirkan konseling profesional, edukasi berbasis ilmiah, serta skrining online terstruktur dengan perlindungan privasi tinggi.
             </p>
-            <p class="text-xs text-sage-300">Instagram: <strong>${escapeHtml(state.settings.instagram)}</strong></p>
+            <div class="pt-1">
+              <a href="${escapeHtml(state.settings.instagramUrl || CONFIG_TITIK.instagramUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 text-xs text-sage-200 hover:text-warm-white transition group">
+                <i data-lucide="instagram" class="w-4 h-4 text-sage-300 group-hover:text-warm-white shrink-0"></i>
+                <span>Instagram: <strong class="underline decoration-sage-500 underline-offset-2 group-hover:decoration-warm-white">${escapeHtml(state.settings.instagram)}</strong></span>
+              </a>
+            </div>
           </div>
-          <div class="space-y-2 text-xs">
+          <div class="space-y-2.5 text-xs">
             <h3 class="font-semibold text-warm-white mb-2">Kontak &amp; Operasional</h3>
-            <p class="text-sage-200">${escapeHtml(state.settings.address)}</p>
-            <p class="text-sage-200">WA: ${escapeHtml(state.settings.whatsappDisplay)}</p>
-            <p class="text-sage-200">Email: ${escapeHtml(state.settings.email)}</p>
-            <p class="text-sage-300">${escapeHtml(state.settings.hours)}</p>
+            <a href="${escapeHtml(state.settings.mapsUrl || CONFIG_TITIK.mapsUrl)}" target="_blank" rel="noopener noreferrer" class="flex items-start gap-2.5 text-sage-200 hover:text-warm-white transition group">
+              <i data-lucide="map-pin" class="w-4 h-4 text-sage-300 group-hover:text-warm-white shrink-0 mt-0.5"></i>
+              <span class="underline decoration-sage-600 underline-offset-2 group-hover:decoration-warm-white">${escapeHtml(state.settings.address)}</span>
+            </a>
+            <a href="${buildWhatsAppUrl('Konsultasi Psikologi')}" target="_blank" rel="noopener noreferrer" class="flex items-center gap-2.5 text-sage-200 hover:text-warm-white transition group">
+              <i data-lucide="message-circle" class="w-4 h-4 text-sage-300 group-hover:text-warm-white shrink-0"></i>
+              <span class="underline decoration-sage-600 underline-offset-2 group-hover:decoration-warm-white">${escapeHtml(state.settings.whatsappDisplay)}</span>
+            </a>
+            <a href="mailto:${escapeHtml(state.settings.email)}" class="flex items-center gap-2.5 text-sage-200 hover:text-warm-white transition group">
+              <i data-lucide="mail" class="w-4 h-4 text-sage-300 group-hover:text-warm-white shrink-0"></i>
+              <span class="underline decoration-sage-600 underline-offset-2 group-hover:decoration-warm-white">${escapeHtml(state.settings.email)}</span>
+            </a>
+            <div class="flex items-center gap-2.5 text-sage-300">
+              <i data-lucide="clock" class="w-4 h-4 text-sage-400 shrink-0"></i>
+              <span>${escapeHtml(state.settings.hours)}</span>
+            </div>
           </div>
           <div class="space-y-2 text-xs">
             <h3 class="font-semibold text-warm-white mb-2">Tautan &amp; Kebijakan</h3>
@@ -2602,6 +2630,7 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
       });
 
       document.getElementById('btn-footer-portal')?.addEventListener('click', openPortalShell);
+      if (window.lucide) lucide.createIcons();
     }
 
     function bindPublicEvents() {

@@ -1100,6 +1100,52 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
       };
     }
 
+    function mapTransactionFromRow(row) {
+      return {
+        id: row.id,
+        participantCode: row.participant_code,
+        accessToken: row.access_token,
+        participantName: row.participant_name,
+        age: row.age || '-',
+        email: row.email || '',
+        whatsapp: row.whatsapp || '',
+        occupation: row.occupation || '-',
+        domicile: row.domicile || '-',
+        instrumentId: row.instrument_id,
+        instrumentCode: row.instrument_code || '',
+        amount: Number(row.amount || 0),
+        status: row.status || 'Pending',
+        createdAt: (row.created_at || '').slice(0, 16).replace('T', ' '),
+        completed: Boolean(row.completed),
+        answers: row.answers || {},
+        resultData: row.result_data || null,
+        totalScore: row.total_score !== undefined ? row.total_score : null,
+        dimensionScores: row.dimension_scores || null,
+        safetyFlag: Boolean(row.safety_flag),
+        sharedWithPsychologistId: row.shared_with_psychologist_id || null,
+        reportCode: row.report_code || ''
+      };
+    }
+
+    async function syncScreeningUpdateToSupabase(trx) {
+      if (!sb || !trx || !trx.accessToken) return;
+      try {
+        await sb.rpc('update_screening_by_token', {
+          p_access_token: trx.accessToken,
+          p_status: trx.status || 'Pending',
+          p_answers: trx.answers || {},
+          p_completed: Boolean(trx.completed),
+          p_result_data: trx.resultData || null,
+          p_total_score: trx.totalScore !== undefined ? trx.totalScore : null,
+          p_dimension_scores: trx.dimensionScores || null,
+          p_safety_flag: Boolean(trx.safetyFlag),
+          p_shared_with_psychologist_id: trx.sharedWithPsychologistId || null
+        });
+      } catch (err) {
+        // Fallback ke state lokal bila tabel/RPC skrining belum dijalankan
+      }
+    }
+
     async function syncPublicContentFromSupabase() {
       if (!sb) return;
       try {
@@ -1132,20 +1178,24 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
     async function syncCloudData() {
       if (!sb || !ui.currentUser) return;
       try {
-        const [clRes, shRes, epRes, seRes, auRes, srvRes, artRes] = await Promise.all([
+        const [clRes, shRes, epRes, seRes, auRes, srvRes, artRes, scrRes] = await Promise.all([
           sb.from('clients').select('*').order('created_at', { ascending: false }),
           sb.from('client_shared_access').select('*'),
           sb.from('empr_records').select('*'),
           sb.from('empr_sessions').select('*').order('session_no', { ascending: true }),
           sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
           sb.from('services').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: true }),
-          sb.from('articles').select('*').order('published_at', { ascending: false })
+          sb.from('articles').select('*').order('published_at', { ascending: false }),
+          sb.from('screening_transactions').select('*').order('created_at', { ascending: false })
         ]);
         if (!srvRes.error && Array.isArray(srvRes.data) && srvRes.data.length > 0) {
           state.services = srvRes.data.map(mapServiceFromRow);
         }
         if (!artRes.error && Array.isArray(artRes.data) && artRes.data.length > 0) {
           state.articles = artRes.data.map(mapArticleFromRow);
+        }
+        if (!scrRes.error && Array.isArray(scrRes.data)) {
+          state.transactions = scrRes.data.map(mapTransactionFromRow);
         }
 
         if (!clRes.error && Array.isArray(clRes.data)) {
@@ -3129,9 +3179,24 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
         });
       });
 
-      document.getElementById('btn-resume-token')?.addEventListener('click', () => {
+      document.getElementById('btn-resume-token')?.addEventListener('click', async () => {
         const token = (document.getElementById('input-resume-token')?.value || '').trim();
-        const trx = state.transactions.find((t) => t.accessToken === token);
+        if (!token) {
+          showToast('Masukkan kode akses terlebih dahulu.', 'warning');
+          return;
+        }
+        let trx = state.transactions.find((t) => t.accessToken === token);
+        if (!trx && sb) {
+          try {
+            const { data, error } = await sb.rpc('get_screening_by_token', { p_access_token: token });
+            const row = Array.isArray(data) ? data[0] : data;
+            if (!error && row && row.id) {
+              trx = mapTransactionFromRow(row);
+              state.transactions.unshift(trx);
+              saveState();
+            }
+          } catch (err) {}
+        }
         if (!trx) {
           showToast('Kode akses tidak ditemukan. Periksa kembali tautan/kode unik Anda.', 'error');
           return;
@@ -3187,7 +3252,25 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
           reportCode: `RPT-TTK-${rand}`
         };
         state.transactions.unshift(trx);
-        addAuditLog('Peserta Publik', 'public', 'SCREENING_TRX_CREATED', `Transaksi ${trx.id} (${ins.code}) dibuat untuk ${trx.participantCode}.`);
+        saveState();
+        if (sb) {
+          sb.rpc('create_screening_transaction', {
+            p_id: trx.id,
+            p_participant_code: trx.participantCode,
+            p_access_token: trx.accessToken,
+            p_participant_name: trx.participantName,
+            p_age: trx.age,
+            p_email: trx.email,
+            p_whatsapp: trx.whatsapp,
+            p_occupation: trx.occupation,
+            p_domicile: trx.domicile,
+            p_instrument_id: trx.instrumentId,
+            p_instrument_code: trx.instrumentCode,
+            p_amount: trx.amount,
+            p_report_code: trx.reportCode
+          }).then(() => {}).catch(() => {});
+        }
+        addAuditLog('Peserta Publik', 'public', 'SCREENING_TRX_CREATED', `Transaksi ${trx.id} (${ins.screeningName}) dibuat untuk ${trx.participantCode}.`);
         ui.activeTransactionId = trx.id;
         ui.screeningStep = 'payment';
         renderPublicMain();
@@ -3203,6 +3286,7 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
             return;
           }
           trx.status = newStatus;
+          syncScreeningUpdateToSupabase(trx);
           addAuditLog('Payment Webhook', 'system', 'WEBHOOK_VERIFIED', `Signature webhook diverifikasi untuk ${trx.id} → status ${newStatus}.`);
           showToast(newStatus === 'Paid' ? 'Webhook terverifikasi: Pembayaran berhasil! Akses kuesioner terbuka.' : `Status transaksi diperbarui menjadi ${newStatus}.`, newStatus === 'Paid' ? 'success' : 'warning');
           renderPublicMain();
@@ -3275,7 +3359,8 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
         trx.dimensionScores = computed.dimensions;
         trx.safetyFlag = ui.quizSafetyTrigger || (ins.safetyFlagItem && Number(ui.quizAnswers[ins.safetyFlagItem]) > 0);
         trx.completed = true;
-        addAuditLog('Mesin Skoring', 'system', 'SCREENING_COMPLETED', `Skrining ${ins.code} selesai untuk ${trx.participantCode} (${trx.reportCode}).`);
+        syncScreeningUpdateToSupabase(trx);
+        addAuditLog('Mesin Skoring', 'system', 'SCREENING_COMPLETED', `Skrining ${ins.screeningName} selesai untuk ${trx.participantCode} (${trx.reportCode}).`);
         ui.screeningStep = 'result';
         renderPublicMain();
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3288,6 +3373,7 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
         const psiId = document.getElementById('select-share-psi')?.value;
         if (!trx || !psiId) return;
         trx.sharedWithPsychologistId = psiId;
+        syncScreeningUpdateToSupabase(trx);
         addAuditLog(trx.participantName, 'public', 'SCREENING_CONSENT_SHARE', `Peserta ${trx.participantCode} memberikan persetujuan eksplisit membagikan hasil ${trx.reportCode} ke ${psiId}.`);
         showToast('Persetujuan tercatat. Hasil skrining kini dapat diakses secara aman oleh psikolog pilihanmu.');
         renderPublicMain();
@@ -3787,24 +3873,29 @@ Dengan melanjutkan skrining, pengguna menyatakan telah membaca, memahami, dan me
               <thead>
                 <tr class="border-b border-warm-sand text-warm-muted">
                   <th class="py-2 pr-3">ID Transaksi</th>
-                  <th class="py-2 pr-3">Peserta</th>
-                  <th class="py-2 pr-3">Instrumen</th>
+                  <th class="py-2 pr-3">Peserta &amp; Demografi</th>
+                  <th class="py-2 pr-3">Jenis Skrining</th>
                   <th class="py-2 pr-3">Status</th>
                   <th class="py-2 pr-3">Skor</th>
                   <th class="py-2">Kode Akses</th>
                 </tr>
               </thead>
               <tbody>
-                ${visibleTrx.map((t) => `
+                ${visibleTrx.map((t) => {
+                  const matchedIns = state.instruments.find((i) => i.id === t.instrumentId);
+                  return `
                   <tr class="border-b border-warm-sand/50">
                     <td class="py-2.5 pr-3 font-mono text-[11px]">${escapeHtml(t.id)}</td>
-                    <td class="py-2.5 pr-3">${escapeHtml(t.participantName)} (${escapeHtml(t.participantCode)})</td>
-                    <td class="py-2.5 pr-3 font-semibold">${escapeHtml(t.instrumentCode)}</td>
+                    <td class="py-2.5 pr-3">
+                      <span class="font-medium text-warm-ink block">${escapeHtml(t.participantName)} (${escapeHtml(t.participantCode)})</span>
+                      <span class="text-[10px] text-warm-muted">${escapeHtml(t.occupation || '-')} · ${escapeHtml(t.domicile || '-')}</span>
+                    </td>
+                    <td class="py-2.5 pr-3 font-semibold">${escapeHtml(matchedIns ? matchedIns.screeningName : t.instrumentCode)}</td>
                     <td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded-full bg-sage-100 text-sage-800 text-[10px]">${escapeHtml(t.status)}</span></td>
                     <td class="py-2.5 pr-3">${t.completed ? (t.totalScore !== null && t.totalScore !== undefined ? t.totalScore : 'Per Dimensi') : '-'}</td>
                     <td class="py-2.5 font-mono text-[10px] text-warm-muted">${escapeHtml(t.accessToken)}</td>
-                  </tr>
-                `).join('')}
+                  </tr>`;
+                }).join('')}
               </tbody>
             </table>
           `}
